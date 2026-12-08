@@ -154,7 +154,7 @@
     </section>
 
     <section id="lv-national" class="level" hidden>
-    <p class="sub">U.S. Senate, U.S. House and governor results as states count them. Leaders are who's ahead in the count so far. A race is marked won (✓) only when the AP projects a winner, which we add by hand as calls come in.</p>
+    <p class="sub">Final U.S. Senate, U.S. House and governor results. A race is marked won (✓) when the AP projected a winner, or, once counting finished, for whoever got the most votes in the final count. Louisiana's 5th and 6th districts go to a runoff on Dec. 12.</p>
     <p id="status" class="status" role="status">Loading results…</p>
 
     <section class="strip" id="strip" aria-label="Balance of power"></section>
@@ -242,7 +242,9 @@
   const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
   const fmt = (n) => (n == null ? "" : Number(n).toLocaleString("en-US"));
   const party = (p) => { p = String(p || "").replace("!", "").toUpperCase()[0] || "O"; return p === "D" || p === "R" ? p : "O"; };
-  const lastName = (n) => String(n).replace(/,? (Jr|Sr|II|III|IV)\.?$/i, "").trim().split(" ").pop().toLowerCase();
+  // Case- and accent-blind, so "Díaz-Balart" in one feed matches "Diaz-Balart" in another.
+  const fold = (n) => String(n).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  const lastName = (n) => fold(n).replace(/,? (Jr|Sr|II|III|IV)\.?$/i, "").trim().split(" ").pop().toLowerCase();
 
   // core.json packs races one per line: office|state[-district]|incumbent|party|rating|P:Name *#fec~...;P:Name...
   function parseCore(text) {
@@ -271,8 +273,13 @@
       else if (a.rep && Number(a.rep.u) > 0) base = { ...base, rep: a.rep };
     }
     const call = calls[id];
-    if (!call || base.status === "called") return base;
-    return { ...base, status: "called", winner_name: call.winner, called_by: call.by || "AP" };
+    if (base.status === "called") return base;
+    if (call) return { ...base, status: "called", winner_name: call.winner, called_by: call.by || "AP" };
+    if (!savedAt) return base;
+    if (RUNOFF[id]) return { ...base, runoff: RUNOFF[id] };
+    const top = resultCands(base).filter((c) => c.votes > 0).sort((a, b) => b.votes - a.votes);
+    if (!top.length || (top[1] && top[1].votes === top[0].votes)) return base;
+    return { ...base, status: "called", winner_name: top[0].name, called_by: "final count" };
   }
   // Hand-entered counts (calls.json "counts") for races with no live feed:
   // {raceId: {cands: {"Name": votes}, exp, at, src}}. Live data wins when it has votes.
@@ -356,7 +363,7 @@
     const counted = resultCands(res);
     const used = new Set();
     const out = race.cands.filter((c) => !c.writeIn).map((c) => {
-      let m = counted.find((x) => x.name.toLowerCase() === c.name.toLowerCase()) || counted.find((x) => lastName(x.name) === lastName(c.name));
+      let m = counted.find((x) => fold(x.name) === fold(c.name)) || counted.find((x) => lastName(x.name) === lastName(c.name));
       if (m) used.add(m);
       return { name: c.name, p: c.p, inc: c.inc, votes: m ? m.votes : null, pct: m ? m.pct : null, winner: m ? m.winner : false };
     });
@@ -365,7 +372,7 @@
     out.forEach((c) => { if (c.pct == null && total && c.votes != null) c.pct = (c.votes / total) * 100; });
     if (res.status === "called" && !out.some((c) => c.winner)) {
       const wn = res.winner_name ? String(res.winner_name).replace(/\s*\([^)]*\)\s*$/, "") : "";
-      const w = wn ? out.find((c) => c.name.toLowerCase() === wn.toLowerCase() || lastName(c.name) === lastName(wn)) : null;
+      const w = wn ? out.find((c) => fold(c.name) === fold(wn) || lastName(c.name) === lastName(wn)) : null;
       const lead = w || (res.leader ? out.filter((c) => c.p === party(res.leader)).sort((a, b) => (b.votes || 0) - (a.votes || 0))[0] : null);
       if (lead) lead.winner = true;
     }
@@ -382,7 +389,9 @@
   }
 
   function statusLine(res, reporting) {
+    if (res.status === "called" && res.called_by === "final count") return `<span class="st-called">Won on final count</span>`;
     if (res.status === "called") return `<span class="st-called">Called${res.called_by ? " by " + esc(res.called_by) : ""}</span>`;
+    if (res.runoff) return `<span class="st-counting">${esc(res.runoff)}</span>`;
     const est = counted(res);
     if (reporting) return `<span class="st-counting">${est ? esc(est) : "Counting"}</span>`;
     return res.status === "counting" ? "Waiting for first results" : "Not yet reported";
@@ -554,6 +563,9 @@
   // The election is over: the page shows the final counts saved in
   // site/data/final/ (scripts/freeze_races.py) and checks no live feeds.
   const FINAL = "data/final/national-20261103.json";
+  // With counting finished, a race no named source called goes to whoever has
+  // the most votes in the final count, except races headed to a runoff.
+  const RUNOFF = { "H-LA-05": "Runoff Dec 12", "H-LA-06": "Runoff Dec 12" };
   let savedAt = null;
   async function refresh() {
     const jobs = [
