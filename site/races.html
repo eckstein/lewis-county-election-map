@@ -4,11 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Results by Race</title>
-  <meta name="description" content="Live 2026 general election results by race: Lewis County, Washington state, and national Senate, House and governor races.">
+  <meta name="description" content="Final 2026 general election results by race: Lewis County, Washington state, and national Senate, House and governor races.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://votemapwa.org/races.html">
   <meta property="og:title" content="2026 Results by Race">
-  <meta property="og:description" content="Live results for Lewis County, Washington state, and national Senate, House and governor races.">
+  <meta property="og:description" content="Final results for Lewis County, Washington state, and national Senate, House and governor races.">
   <meta property="og:image" content="https://votemapwa.org/share.png">
   <link rel="icon" href="favicon.ico" sizes="any">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
@@ -174,11 +174,11 @@
     </section>
 
     <footer>
-      Lewis County and Washington results come live from the county's and the Secretary of State's official results feeds at
+      Lewis County and Washington results are the certified final results from the county's and the Secretary of State's official results feeds at
       <a href="https://results.votewa.gov/results/public/washington" target="_blank" rel="noopener">results.votewa.gov</a>.
-      Most national counts come from <a href="https://civicapi.org/" target="_blank" rel="noopener">civicAPI</a>, with
-      <a href="https://openamerica.io/elections/api/" target="_blank" rel="noopener">Open America</a>'s feed of official state counts;
-      each race shows whichever source has counted the most votes. On election night some counts also came from
+      Most national counts come from <a href="https://civicapi.org/" target="_blank" rel="noopener">civicAPI</a>, saved once
+      counting finished; the page no longer updates. On election night counts also came from
+      <a href="https://openamerica.io/elections/api/" target="_blank" rel="noopener">Open America</a>,
       <a href="https://watch.vote/midterms/2026" target="_blank" rel="noopener">watch.vote</a>, Pushbuild's API,
       <a href="https://pollgebra.com/" target="_blank" rel="noopener">Pollgebra</a> (which gathers network results pages)
       and state results pages.
@@ -537,9 +537,9 @@
     else {
       const any = core.some((r) => rows(r).reporting);
       s.className = "status" + (lastErr ? " err" : "");
-      s.textContent = (any ? "Live results" : "No votes reported yet. Results appear here as polls close (Washington's close at 8 p.m. Pacific).") +
-        (lastOk ? ` · Checked ${new Date(lastOk).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}` : "") +
-        (lastErr ? ` · ${lastErr}` : "") + " · Updates every minute";
+      const day = (t) => new Date(t).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+      s.textContent = (savedAt ? `Final counts, saved ${day(savedAt)} after counting finished. No longer updating.` : any ? "Final counts" : "") +
+        (lastErr ? ` · ${lastErr}` : "");
     }
   }
 
@@ -551,8 +551,37 @@
     return r.json();
   }
 
-  let coreAt = 0;
+  // The election is over: the page shows the final counts saved in
+  // site/data/final/ (scripts/freeze_races.py) and checks no live feeds.
+  const FINAL = "data/final/national-20261103.json";
+  let savedAt = null;
   async function refresh() {
+    const jobs = [
+      getJSON(FINAL).then((d) => {
+        core = parseCore(d.core.races);
+        sites = d.core.sites || {};
+        snapshot = d.results || {};
+        live = d.live.res || {};
+        feeds = d.live.st || {};
+        civic = d.civic.races || {};
+        civicAt = d.civic.fetched || null;
+        savedAt = d.saved;
+        const sel = $("state");
+        if (sel.options.length === 1) {
+          [...new Set(core.map((r) => r.st))].sort((a, b) => STATES[a].localeCompare(STATES[b]))
+            .forEach((st) => sel.add(new Option(STATES[st], st)));
+        }
+      }),
+      getJSON("calls.json").then((d) => { calls = (d && d.calls) || {}; counts = (d && d.counts) || {}; }),
+      getJSON("counts.json").then((d) => { autoCounts = (d && d.counts) || {}; }),
+    ];
+    const out = await Promise.allSettled(jobs);
+    if (core) lastOk = Date.now();
+    lastErr = !core ? "Couldn't load the saved results. Try reloading the page." : out.some((o) => o.status === "rejected") ? "Some results couldn't be loaded" : "";
+    render();
+  }
+
+  async function refreshLive() {  // election-night version, kept for the next election
     const jobs = [
       getJSON(TALLY + "/data/results.json").then((d) => { snapshot = (d && d.races) || {}; }),
       // Race calls we add by hand from AP's projections (calls.json in this repo).
@@ -564,11 +593,10 @@
       getJSON(CIVIC).then((d) => { if (d && d.races) { civic = d.races; civicAt = d.fetched || null; } }).catch(() => {}),
       getJSON(LIVE).then((d) => { live = (d && typeof d.res === "object" && d.res) || {}; feeds = (d && d.st) || {}; }),
     ];
-    if (!core || Date.now() - coreAt > 15 * 60e3) {
+    if (!core) {
       jobs.push(getJSON(TALLY + "/data/core.json").then((d) => {
         core = parseCore(d.races);
         sites = d.sites || {};
-        coreAt = Date.now();
         const sel = $("state");
         if (sel.options.length === 1) {
           [...new Set(core.map((r) => r.st))].sort((a, b) => STATES[a].localeCompare(STATES[b]))
@@ -589,37 +617,21 @@
   $("rep").addEventListener("change", (e) => { ui.rep = e.target.checked; save(); });
 
   const shown = () => !$("lv-national").hidden && !document.hidden;
-  window.addEventListener("levelchange", () => { if (shown() && Date.now() - lastOk > 60e3) refresh(); });
-  setInterval(() => { if (shown()) refresh(); }, 60e3);
+  // Loaded once, the first time the tab is shown; nothing updates after that.
+  window.addEventListener("levelchange", () => { if (shown() && !lastOk) refresh(); });
   if (shown()) refresh();
-  // Hand-entered calls change on their own schedule, and the file is tiny, so
-  // check it every 20 seconds and redraw as soon as it changes.
-  let callsText = "";
-  setInterval(async () => {
-    if (!shown()) return;
-    try {
-      const r = await fetch("calls.json?t=" + Date.now(), { cache: "no-store" });
-      if (!r.ok) return;
-      const t = await r.text();
-      if (t === callsText) return;
-      callsText = t;
-      const j = JSON.parse(t);
-      calls = j.calls || {};
-      counts = j.counts || {};
-      render();
-    } catch (e) {}
-  }, 20e3);
-  document.addEventListener("visibilitychange", () => { if (shown() && Date.now() - lastOk > 60e3) refresh(); });
 })();
 </script>
 <script>
-// Lewis County and Washington tabs, from the official results.votewa.gov feeds
-// (through the same Worker the map uses, which adds the CORS header those feeds
-// sometimes drop).
+// Lewis County and Washington tabs, from the official results.votewa.gov feeds.
+// The election is certified, so the page reads copies of the final feeds saved
+// in site/data/final/ (scripts/freeze_races.py) and checks nothing live. Set
+// FINAL to false to read the feeds live through the Worker again.
 (() => {
   "use strict";
   const PROXY = "https://lc-results-proxy.zacharyeckstein.workers.dev";
   const ELECTION = "20261103";
+  const FINAL = true;
 
   // The (i) next to "N of M counties reporting": opens a list of which counties
   // have posted votes for that statewide contest, from the state's per-county
@@ -801,6 +813,7 @@
     if (!feed) return failed[key] ? "Couldn't reach the results feed. Retrying…" : "Loading results…";
     const any = (feed.ballotItems || []).some((i) => (i.voteTotal || 0) > 0);
     const upd = el?.lastUpdated && any ? new Date(el.lastUpdated).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "";
+    if (FINAL && el?.isOfficialResults) return `Certified final results (posted ${upd}). No longer updating.`;
     return (any ? `Results updated ${upd}` : "No votes counted yet. The first count is posted after 8 p.m. Pacific tonight.") +
       (el?.isOfficialResults ? " · Certified" : " · Unofficial") +
       (checked[key] ? ` · Checked ${new Date(checked[key]).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}` : "") +
@@ -835,7 +848,7 @@
     const el = $("lc-progress");
     const ballots = feeds.lewis?.election?.ballotsCast || 0;
     const received = returns?.returned || 0;
-    if (!ballots && !received) { el.hidden = true; return; }
+    if (FINAL || (!ballots && !received)) { el.hidden = true; return; }
     el.hidden = false;
     // Once the count passes the latest received report, the report is out of
     // date and a percentage would read as "100% counted", so drop it.
@@ -878,8 +891,10 @@
     const el = feeds.wa?.election, wp = $("wa-progress");
     const cast = el?.ballotsCast || 0, reg = el?.totalVoters || 0;
     wp.hidden = !cast;
-    if (cast) wp.textContent = `${fmt(cast)} ballots counted statewide${reg ? ` (${((cast / reg) * 100).toFixed(1)}% of registered voters)` : ""}. Washington votes by mail and counts for days after Election Day, so many ballots are still to come.`;
-    const lf = ballotsLeft(), ln = Object.keys(lf).length;
+    if (FINAL && el?.isOfficialResults) {
+      if (cast) wp.textContent = `${fmt(cast)} ballots counted statewide${reg ? ` (${((cast / reg) * 100).toFixed(1)}% turnout)` : ""}. Certified ${new Date(el.lastUpdated).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}.`;
+    } else if (cast) wp.textContent = `${fmt(cast)} ballots counted statewide${reg ? ` (${((cast / reg) * 100).toFixed(1)}% of registered voters)` : ""}. Washington votes by mail and counts for days after Election Day, so many ballots are still to come.`;
+    const lf = FINAL ? {} : ballotsLeft(), ln = Object.keys(lf).length;
     if (ln) {
       wp.hidden = false;
       wp.textContent = (cast ? wp.textContent + " " : "") + `Counties estimate about ${fmt(Object.values(lf).reduce((t, v) => t + v, 0))} ballots on hand are still to be counted${ln < 39 ? ` (${ln} of 39 counties have posted an estimate so far)` : ""}. More arrive by mail for days.`;
@@ -913,7 +928,7 @@
   async function load(key) {
     const path = key === "lewis" ? "lewis-county-wa" : "washington";
     try {
-      const r = await fetch(`${PROXY}/${path}/${ELECTION}/data`);
+      const r = await fetch(FINAL ? `data/final/${path}-${ELECTION}.json` : `${PROXY}/${path}/${ELECTION}/data`);
       if (!r.ok) throw new Error(r.status);
       feeds[key] = await r.json();
       failed[key] = false;
@@ -936,13 +951,13 @@
     if (!level) return;
     // The Lewis tab also needs the state feed for statewide and district totals.
     const keys = level === "lewis" ? ["lewis", "wa"] : ["wa"];
-    const due = keys.filter((k) => force || Date.now() - checked[k] >= interval() - 2000);
+    const due = keys.filter((k) => FINAL ? !feeds[k] : force || Date.now() - checked[k] >= interval() - 2000);
     if (!due.length) return;
     const extras = [
       incData ? null : fetch("data/wa-incumbents.json").then((r) => r.json()).then((d) => { incData = d; }).catch(() => {}),
       fetch(`calls.json?t=${Date.now()}`).then((r) => r.json()).then((d) => { waCalls = d.calls || {}; }).catch(() => {}),
     ].filter(Boolean);
-    await Promise.all(due.map(load).concat(level === "lewis" ? [loadReturns()] : [], extras));
+    await Promise.all(due.map(load).concat(level === "lewis" && !FINAL ? [loadReturns()] : [], extras));
     renderLewis();
     renderWA();
   }
@@ -950,7 +965,7 @@
   $("wa-ld").addEventListener("change", (e) => { ld = e.target.value; try { localStorage.setItem("races-ld", ld); } catch (x) {} renderWA(); });
   window.addEventListener("levelchange", () => tick(false));
   document.addEventListener("visibilitychange", () => tick(false));
-  setInterval(() => tick(false), 15e3);
+  if (!FINAL) setInterval(() => tick(false), 15e3);
   tick(true);
 })();
 </script>

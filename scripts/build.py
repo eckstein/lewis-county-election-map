@@ -51,12 +51,15 @@ SOS_FILES = "https://www.sos.wa.gov/sites/default/files"
 # matches "matchback_election". "archive" elections predate the results.votewa.gov
 # feed: their certified results are saved in data/archive/<id>/ (see
 # scripts/extract_2022.py) and their boundaries are committed in site/data/.
+# "final" elections are certified: build_final saves the certified results once,
+# with every precinct breakdown and the statewide/district totals, and after that
+# the committed site/data/<id>.json is kept as is and the page fetches nothing.
 ELECTIONS = [
-    {"id": "20261103", "name": "2026 General",
+    {"id": "20261103", "name": "2026 General", "final": True,
      "shapefile": f"{SOS_FILES}/2026-10/Statewide_Precincts_2026General_0.zip",
      "matchback": f"{SOS_FILES}/current_election/Lewis.csv",
      "matchback_election": "General Nov 3 2026"},
-    {"id": "20260804", "name": "2026 Primary",
+    {"id": "20260804", "name": "2026 Primary", "final": True,
      "shapefile": f"{SOS_FILES}/2026-09/Statewide_Precincts_2026Primary_0.zip"},
     {"id": "20221108", "name": "2022 General", "archive": True, "certified": "2022-11-29T17:00:00+00:00",
      "source": "https://www.sos.wa.gov/elections/data-research/election-data-and-maps/election-results-and-voters-pamphlets"},
@@ -439,6 +442,67 @@ def build_archive(election):
     log(f"[{election['id']}] {election['name']}: {len(out_contests)} contests from data/archive")
 
 
+# --------------------------------------------------------------------- final
+
+def build_final(election):
+    """Freeze a certified election: save its certified results, precinct breakdowns
+    included, and the statewide/district totals, so the page needs no live feed.
+    Once frozen, the committed file is kept as is."""
+    path = OUT / f"{election['id']}.json"
+    old = json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+    if old and old["results"].get("archived"):
+        log(f"[{election['id']}] {election['name']}: certified results already saved; keeping them")
+        return
+
+    boundaries = build_boundaries(election)
+    summary, precincts, contests = build_results(election)
+    if not summary["official"] or not summary["hasPrecinctResults"]:
+        raise RuntimeError("the county hasn't posted certified precinct results yet")
+
+    state = fetch_json(f"{RESULTS_API}/washington/{election['id']}/data")
+    if not state["election"].get("isOfficialResults"):
+        raise RuntimeError("the state hasn't certified its results yet")
+    wide = {}
+    parents = {c["parentId"] for c in contests if c["parentId"] and c["counties"] > 1}
+    for item in state.get("ballotItems") or []:
+        if item["id"] in parents:
+            options = item["summaryResults"]["ballotOptions"]
+            wide[item["id"]] = {"total": item.get("voteTotal") or 0,
+                                "votes": {norm(text(o["name"])): o.get("voteCount") or 0 for o in options}}
+    missing = parents - set(wide)
+    if missing:
+        raise RuntimeError(f"no state totals for {len(missing)} multi-county contests")
+    for c in contests:
+        c["loaded"] = True
+
+    # Ballot returns: the state's last daily file, as already saved (the state
+    # takes the file down after the election, so it can't be built again).
+    returns = old["returns"] if old else {"available": False}
+    names = {f["properties"]["name"] for f in boundaries["features"]}
+    rows = {}
+    for name in sorted(names | set(precincts)):
+        p = dict(precincts.get(name, {}))
+        if returns.get("available"):
+            r = (old["precincts"].get(name) or {})
+            p.update({k: r.get(k, 0) for k in ("returned", "accepted", "challenged")})
+        rows[name] = p
+
+    summary["archived"] = True
+    out = {
+        "id": election["id"],
+        "name": election["name"],
+        "generatedAt": summary["lastUpdated"],
+        "results": summary,
+        "returns": returns,
+        "precincts": rows,
+        "contests": contests,
+        "wide": wide,
+    }
+    path.write_text(json.dumps(out, separators=(",", ":")), encoding="utf-8")
+    log(f"[{election['id']}] {election['name']}: saved certified results, {len(contests)} contests, "
+        f"{len(wide)} statewide/district totals")
+
+
 # --------------------------------------------------------------------- build
 
 def build_election(election):
@@ -484,6 +548,8 @@ def build_all():
         try:
             if election.get("archive"):
                 build_archive(election)
+            elif election.get("final"):
+                build_final(election)
             else:
                 build_election(election)
             built.append({"id": election["id"], "name": election["name"]})

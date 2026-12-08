@@ -310,6 +310,7 @@ function electionNight() {
 
 function resultsEvery() {
   const r = state.data.results;
+  if (r.archived) return 60 * MINUTE;            // certified and saved; never fetched
   if (electionNight()) return MINUTE;
   if (state.live === false) return 5 * MINUTE;   // feed unreachable; retry sooner
   if (r.official) return 60 * MINUTE;            // certified; nothing more is coming
@@ -328,7 +329,10 @@ const polls = [];
 function poll(fn, every) {
   const job = { fn, every, last: Date.now(), timer: null };
   const run = async () => {
-    if (!document.hidden || (fn === refreshLive && electionNight())) {
+    // Certified elections are saved whole in site/data: nothing to check.
+    if (state.data.results.archived) {
+      job.last = Date.now();
+    } else if (!document.hidden || (fn === refreshLive && electionNight())) {
       job.last = Date.now();
       await fn();
     }
@@ -450,6 +454,7 @@ async function refreshLiveReturns() {
 
 async function refreshStatic() {
   const id = state.electionId;
+  if (state.data.results.archived) return;  // saved whole; nothing changes
   let changed = false;
   try {
     changed = await refreshLiveReturns();
@@ -609,7 +614,8 @@ function compareBars(options, local, wide, colors) {
 // ahead of received; the sentence then just reports the count.
 function ballotProgress({ registered, received, counted, challenged }, place, brief = false) {
   const d = state.data;
-  const hasReceived = d.returns.available && !d.returns.final && received != null;
+  // Once certified, received-but-not-counted ballots were rejected, not waiting.
+  const hasReceived = d.returns.available && !d.returns.final && !d.results.official && received != null;
   const counting = d.results.ballotsCast > 0;
   const ofVoters = `of the ${fmt.format(registered)} registered voters in ${place}`;
   const later = d.results.official ? "These results are final." : "The county will post more results in the coming days.";
@@ -928,14 +934,16 @@ function renderStatus() {
   const source = `<a href="https://results.votewa.gov/results/public/lewis-county-wa/elections/${esc(d.id)}" target="_blank" rel="noopener">county results</a>`;
   let results;
   if (d.results.archived) {
-    results = `Results: certified final results from the <a href="${esc(d.results.url)}" target="_blank" rel="noopener">Secretary of State</a>.`;
+    results = `Results: certified final results (<a href="${esc(d.results.url)}" target="_blank" rel="noopener">official source</a>).`;
   } else if (state.live === false) {
     results = `<b>Live ${source} unreachable</b> - showing a snapshot from ${when(d.generatedAt)}. Retrying every ${Math.round(resultsEvery() / MINUTE)} min.`;
   } else {
     results = `Results: live from ${source}${d.results.official ? " (<b>final</b>)" : ""}, county update ${when(d.results.lastUpdated)}. ` +
       `Checked ${state.liveCheckedAt ? state.liveCheckedAt.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }) : "–"}.`;
   }
-  const returns = d.returns.final ? null : d.returns.available ? `Ballots received: state data posted ${when(d.returns.fileTime)}.` : null;
+  const returns = d.returns.final ? null : !d.returns.available ? null : d.results.archived
+    ? `Ballots received: the state's last ballot report, posted ${when(d.returns.fileTime)}.`
+    : `Ballots received: state data posted ${when(d.returns.fileTime)}.`;
   $("status").innerHTML = [results, returns].filter(Boolean).join("<br>");
 }
 
@@ -961,7 +969,8 @@ function renderControls() {
   $("contest-wrap").hidden = state.layerName !== "results";
   $("layer-desc").textContent = state.layerName === "results"
     ? (state.data.results.archived ? "Certified final results." : "Votes counted so far, updated live.")
-    : state.data.returns.final ? "Final turnout: ballots counted, as a share of registered voters." : "Ballots the county has received, updated daily.";
+    : state.data.returns.final ? "Final turnout: ballots counted, as a share of registered voters."
+    : state.data.results.archived ? "Ballots the county received, from the state's last ballot report." : "Ballots the county has received, updated daily.";
   const others = state.elections.filter((e) => e.id !== state.electionId);
   $("compare").innerHTML = `<option value="">None</option>` + others.map((e) => `<option value="${e.id}">${esc(e.name)}</option>`).join("");
   $("compare").value = others.some((e) => e.id === state.compareId) ? state.compareId : "";

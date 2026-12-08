@@ -1,18 +1,16 @@
-# Publishes site/ to GitHub Pages. Results load live in the browser, so this
-# only has to keep the daily ballot-return totals current: once a day, after
-# the Secretary of State posts its file (~4:40-5pm Pacific), it downloads the
-# county's matchback file, and when the precinct totals change it commits them
-# and republishes. The Worker already serves live totals from the same file, so
-# this is only a fallback. Pushes to main publish too. The voter-level file is
-# never committed.
+# Publishes site/ to GitHub Pages on every push to main (or when run by hand).
+# During an election it also ran daily, after the Secretary of State posted its
+# ballot file (~4:40-5pm Pacific), to commit new ballot-return totals. The 2026
+# General is certified and saved in site/data, so that daily run is off; to turn
+# it back on for the next election, add under "on:":
+#   schedule:
+#     - cron: "30 1 * * *"   # 01:30 UTC = 5:30pm PST
+# The voter-level file is never committed.
 name: Publish map
 
 on:
   push:
     branches: [main]
-  schedule:
-    # 01:30 UTC = 5:30pm PST (6:30pm PDT in summer).
-    - cron: "30 1 * * *"
   workflow_dispatch:
 
 permissions:

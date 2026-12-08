@@ -14,6 +14,13 @@ show ballots received and when counting begins.
 
 ## How it updates
 
+**The 2026 elections are certified, so live updates are off.** The 2026 General and Primary are marked `"final"` in
+`scripts/build.py`, which saved their certified results (every precinct breakdown, plus the statewide and district
+totals) in `site/data/<id>.json`; the map reads only those files and checks no feed. `scripts/freeze_races.py` saved
+the final Lewis County, Washington and national feeds for "Results by race" in `site/data/final/`. The daily Action
+run is off too (see `.github/workflows/publish.yml`). For the next election, add it with no `"final"` flag, set
+`FINAL = false` in `site/races.html`, and turn the daily run back on; everything below then applies again.
+
 - **Results and ballots counted** load live in the viewer's browser from the county's `results.votewa.gov` feed. The
   page checks it on a schedule (below), and loads precinct results for the contest being viewed. The feed allows requests
   from any site (`Access-Control-Allow-Origin: *`), so no server or scheduled job is involved.
