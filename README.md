@@ -52,13 +52,24 @@ catches up as soon as it's shown again. If the results feed can't be reached, it
 
 ## Past elections
 
-The 2022 General predates the `results.votewa.gov` feed, so its certified results are saved in
-`data/archive/20221108/` (Lewis County precinct turnout and results, plus statewide and district totals for the
-"vs. statewide" comparison). `scripts/build.py` turns them into `site/data/20221108.json`, and the page loads them
-without contacting any feed. On that election the "Ballots received" tab shows final turnout. The CSVs were extracted
-once by `scripts/extract_2022.py` from the Secretary of State's 2022 precinct results file and, for county offices and
-local measures, the MIT Election Data and Science Lab's precinct file. Its boundaries are the August 2026 primary's
-with Winlock #1-#3 merged back into Winlock, which matches 2022's precinct list.
+Elections before the `results.votewa.gov` feed (the 2022 Primary through the 2025 General) have their certified
+results saved in `data/archive/<id>/`: Lewis County results by precinct, plus statewide and district totals for the
+"vs. statewide" comparison. `scripts/build.py` turns them into `site/data/<id>.json`, and the page loads them without
+contacting any feed.
+
+- `scripts/extract_archive.py` saved the 2022 Primary, 2023 General, 2024 Primary, 2024 General and 2025 General from
+  the state's results archive (`results.vote.wa.gov/results/<id>/`: the county's precinct CSV, its county CSV for
+  party preferences, and every county's totals). Each map uses that year's Secretary of State precinct shapefile.
+- The 2022 General was extracted once by `scripts/extract_2022.py` from the Secretary of State's 2022 precinct
+  results file and, for county offices and local measures, the MIT Election Data and Science Lab's precinct file.
+  Its map uses the 2022 shapefile too.
+
+Turnout by precinct (registered voters and ballots cast) was only published for the 2022 and 2024 generals; on those
+the "Ballots received" tab shows final turnout by precinct. For the primaries and odd-year generals only countywide
+turnout exists, so that tab says so instead.
+
+To add another past election, add it to `ELECTIONS` in both `scripts/extract_archive.py` (with its shapefile) and
+`scripts/build.py`, then run `python scripts/extract_archive.py <id>` and `python scripts/build.py`.
 
 ## Results proxy (Cloudflare Worker)
 

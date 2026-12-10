@@ -8,9 +8,9 @@ Sources (not committed; download them to run this again):
       2022-elections-official): the county offices and local measures the state file leaves out,
       and candidates' party preferences.
 
-Precinct boundaries: the state's 2022 shapefile isn't used. 2022's precincts are the same as the
-August 2026 primary's except Winlock, which was later split into Winlock #1-#3, so this writes
-site/data/20221108.geojson from site/data/20260804.geojson with those three merged back into one.
+Precinct boundaries (site/data/20221108.geojson) come from the state's 2022 shapefile, written by
+scripts/extract_archive.py. (This script used to rebuild them from the 2026 map; write_boundaries
+below is kept for reference but no longer called, since 2022's lines differ in a few places.)
 
 Usage:
   pip install openpyxl shapely
@@ -188,7 +188,6 @@ def main(xlsx, medsl):
         for cid in sorted(lewis_ids):
             for choice, votes in wide[cid].items():
                 w.writerow([cid, len(counties[cid]), "Write-in" if choice == "WRITE-IN" else choice, votes])
-    write_boundaries([n for n, (reg, _) in turnout.items() if reg])
     print(f"{len(turnout)} precincts, {len(out)} result rows, {len(lewis_ids)} state-file contests")
 
 

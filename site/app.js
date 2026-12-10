@@ -899,7 +899,11 @@ function releaseTime(electionId) {
 function renderNotice() {
   const d = state.data;
   let msg = "";
-  if (state.layerName === "returned" && !d.returns.available) {
+  if (state.layerName === "returned" && d.returns.countywideOnly) {
+    msg = `The state didn't publish turnout by precinct for this election. Countywide,
+      <b>${fmt.format(d.results.ballotsCast)}</b> of ${fmt.format(d.results.registered)} registered voters cast a ballot
+      (<b>${pctText(pct(d.results.ballotsCast, d.results.registered))}</b>).`;
+  } else if (state.layerName === "returned" && !d.returns.available) {
     msg = `Ballots-received figures aren't available for this election. For current elections they're added once a day from the
       <a href="https://www.sos.wa.gov/elections/data-research/election-data-and-maps/ballot-status-reports" target="_blank" rel="noopener">Secretary of State's</a>
       ballot status report.`;
@@ -920,7 +924,9 @@ function renderNotice() {
     $("map").appendChild(note);
     L.DomEvent.disableClickPropagation(note);
   }
-  const mapMsg = state.layerName === "results" && !d.results.hasPrecinctResults
+  const mapMsg = state.layerName === "returned" && d.returns.countywideOnly
+    ? "No turnout by precinct for this election; see the countywide figure."
+    : state.layerName === "results" && !d.results.hasPrecinctResults
     ? (d.results.ballotsCast
       ? "No precinct results yet. The county has posted countywide totals only; the map fills in when it posts precincts."
       : `No results yet. Counting starts at ${releaseTime(d.id)}.`)
@@ -955,6 +961,8 @@ const GROUPS = [
   ["Courts", (c) => /Court|Judge|Justice/i.test(c.name)],
   ["County offices", (c) => /^(Assessor|Auditor|Clerk|Coroner|Prosecuting Attorney|Sheriff|Treasurer)$|County Commissioner/i.test(c.name)],
   ["Party precinct committee officers", (c) => /Precinct Committee Officer/i.test(c.name)],
+  ["Cities and towns", (c) => /\b(City|Town) (Council|Mayor)\b/i.test(c.name) && c.type !== "BallotMeasure"],
+  ["School boards", (c) => /School District.*Director/i.test(c.name)],
   ["Local measures and districts", () => true],
 ];
 
@@ -969,6 +977,7 @@ function renderControls() {
   $("contest-wrap").hidden = state.layerName !== "results";
   $("layer-desc").textContent = state.layerName === "results"
     ? (state.data.results.archived ? "Certified final results." : "Votes counted so far, updated live.")
+    : state.data.returns.countywideOnly ? "Countywide turnout only: the state didn't publish it by precinct."
     : state.data.returns.final ? "Final turnout: ballots counted, as a share of registered voters."
     : state.data.results.archived ? "Ballots the county received, from the state's last ballot report." : "Ballots the county has received, updated daily.";
   const others = state.elections.filter((e) => e.id !== state.electionId);

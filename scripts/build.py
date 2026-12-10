@@ -50,7 +50,10 @@ SOS_FILES = "https://www.sos.wa.gov/sites/default/files"
 # whatever election is current, so it's only used when its Election column
 # matches "matchback_election". "archive" elections predate the results.votewa.gov
 # feed: their certified results are saved in data/archive/<id>/ (see
-# scripts/extract_2022.py) and their boundaries are committed in site/data/.
+# scripts/extract_archive.py, and scripts/extract_2022.py for the 2022 General) and
+# their boundaries are committed in site/data/. Where the state published no
+# turnout by precinct (primaries and odd-year generals), there's no turnout.csv and
+# the county's registered voters and ballots counted come from summary.json.
 # "final" elections are certified: build_final saves the certified results once,
 # with every precinct breakdown and the statewide/district totals, and after that
 # the committed site/data/<id>.json is kept as is and the page fetches nothing.
@@ -61,8 +64,13 @@ ELECTIONS = [
      "matchback_election": "General Nov 3 2026"},
     {"id": "20260804", "name": "2026 Primary", "final": True,
      "shapefile": f"{SOS_FILES}/2026-09/Statewide_Precincts_2026Primary_0.zip"},
+    {"id": "20251104", "name": "2025 General", "archive": True},
+    {"id": "20241105", "name": "2024 General", "archive": True},
+    {"id": "20240806", "name": "2024 Primary", "archive": True},
+    {"id": "20231107", "name": "2023 General", "archive": True},
     {"id": "20221108", "name": "2022 General", "archive": True, "certified": "2022-11-29T17:00:00+00:00",
      "source": "https://www.sos.wa.gov/elections/data-research/election-data-and-maps/election-results-and-voters-pamphlets"},
+    {"id": "20220802", "name": "2022 Primary", "archive": True},
 ]
 
 UA = {"User-Agent": "Mozilla/5.0 (LC Elections Dashboard prototype)"}
@@ -379,16 +387,25 @@ def build_archive(election):
         with open(folder / name, newline="", encoding="utf-8") as fh:
             return list(csv.DictReader(fh))
 
+    meta = {"certified": election.get("certified"), "url": election.get("source")}
+    if (folder / "summary.json").exists():
+        meta.update(json.loads((folder / "summary.json").read_text(encoding="utf-8")))
+
     # The "Ballots received" tab shows final turnout: ballots counted, as a share of registered voters.
     precincts = {}
-    for r in rows("turnout.csv"):
-        cast = int(r["ballots_cast"])
-        precincts[r["precinct"]] = {"registered": int(r["registered"]), "counted": cast,
-                                    "returned": cast, "accepted": cast, "challenged": 0}
-    cast = sum(p["counted"] for p in precincts.values())
-    returns = {"available": True, "final": True, "source": "turnout.csv", "fileTime": election["certified"],
-               "returned": cast, "accepted": cast, "challenged": 0, "unmatched": 0,
-               "daily": [], "methods": {}, "locations": {}}
+    if (folder / "turnout.csv").exists():
+        for r in rows("turnout.csv"):
+            cast = int(r["ballots_cast"])
+            precincts[r["precinct"]] = {"registered": int(r["registered"]), "counted": cast,
+                                        "returned": cast, "accepted": cast, "challenged": 0}
+        cast = sum(p["counted"] for p in precincts.values())
+        registered = sum(p["registered"] for p in precincts.values())
+        returns = {"available": True, "final": True, "source": "turnout.csv", "fileTime": meta["certified"],
+                   "returned": cast, "accepted": cast, "challenged": 0, "unmatched": 0,
+                   "daily": [], "methods": {}, "locations": {}}
+    else:
+        cast, registered = meta["ballotsCast"], meta["registered"]
+        returns = {"available": False, "final": True, "countywideOnly": True}
 
     contests = {}
     for r in rows("results.csv"):
@@ -418,20 +435,20 @@ def build_archive(election):
         out_contests.append(c)
 
     summary = {
-        "asOf": election["certified"],
-        "lastUpdated": election["certified"],
+        "asOf": meta["certified"],
+        "lastUpdated": meta["certified"],
         "official": True,
         "archived": True,
         "hasPrecinctResults": True,
         "ballotsCast": cast,
-        "registered": sum(p["registered"] for p in precincts.values()),
-        "url": election["source"],
+        "registered": registered,
+        "url": meta["url"],
         "reports": [],
     }
     out = {
         "id": election["id"],
         "name": election["name"],
-        "generatedAt": election["certified"],
+        "generatedAt": meta["certified"],
         "results": summary,
         "returns": returns,
         "precincts": precincts,
